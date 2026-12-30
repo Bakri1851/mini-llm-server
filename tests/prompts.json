@@ -1,0 +1,22 @@
+[
+  "Reply with one word only: what colour is a clear daytime sky?",
+  "Reply with one word only: what is the capital of France?",
+  "What is 7 + 5? Reply with the number only.",
+  "Reply with yes or no only: is ice colder than steam?",
+  "Name three fruits, separated by commas, and nothing else.",
+  "Translate 'good morning' into Spanish. Reply with the translation only.",
+  "Explain how a bicycle stays upright.",
+  "Write a short story about a lighthouse keeper who finds a map.",
+  "Explain the difference between a list and a tuple in Python.",
+  "Write a Python function that reverses a string, then explain it.",
+  "Describe how rain forms, step by step.",
+  "List ten things to pack for a camping trip.",
+  "Write a polite email asking a landlord to repair a broken boiler.",
+  "What causes the seasons on Earth?",
+  "Give me a recipe for vegetable soup.",
+  "Explain what a hash table is to a beginner.",
+  "Résume en français pourquoi le sommeil est important.",
+  "用中文介绍一下长城。",
+  "Fix this JSON and explain the mistake: {\"name\": \"Ada\", \"age\": 36,}",
+  "A library is planning its opening hours. On weekdays most visitors come between four and seven in the evening, after school and work. On Saturdays the busiest time is late morning. On Sundays very few people visit, but those who do stay for several hours. The library can afford fifty staffed hours each week and must open on at least six days. Suggest a timetable and explain the trade-offs."
+]
