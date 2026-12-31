@@ -8,6 +8,7 @@ from itertools import count
 import torch
 from torch import nn
 
+from mini_llm_server.batching import row_mask, row_positions
 from mini_llm_server.cache import LayerCache
 
 
@@ -231,28 +232,34 @@ class Qwen3(nn.Module):
         self,
         tokens: torch.Tensor,
         caches: list[LayerCache] | None = None,
-        last_only: bool = False    ) -> torch.Tensor:
+        last_only: bool = False,
+        real: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Take token IDs [batch, tokens] and return logits [batch, tokens, vocab].
 
         With caches, pass only the new tokens. The earlier ones are remembered.
+        With padding, pass real: True for each real token so far, including the
+        remembered ones, and False for filler. Shape [batch, tokens so far].
         """
         count = tokens.shape[1]
         # How many tokens came before these ones.
         start = 0 if caches is None else caches[0].length
-        # Stage 3, change 2: positions should carry on from start
-        positions = torch.arange(start, start + count, device=tokens.device)
-        angles = rotary_angles(positions, self.head_dim, self.theta)
-        # Stage 3, change 3: the mask needs a column for every earlier token too
-        mask = torch.ones(count, count + start, dtype=torch.bool, device=tokens.device).tril(diagonal = start)
+        if real is None:
+            # Every row is the same length, so they share positions and a mask.
+            positions = torch.arange(start, start + count, device=tokens.device)
+            angles = rotary_angles(positions, self.head_dim, self.theta)
+            mask = torch.ones(count, count + start, dtype=torch.bool, device=tokens.device).tril(diagonal = start)
+        else:
+            # Each row has its own. [:, None] makes room for the heads.
+            angles = rotary_angles(
+                row_positions(real, count), self.head_dim, self.theta
+            )[:, None]
+            mask = row_mask(real, count)[:, None]
 
         x = self.embed_tokens(tokens)
         for i, layer in enumerate(self.layers):
             x = layer(x, angles, mask, None if caches is None else caches[i])
         x = self.norm(x)
-
-
-
         if last_only:
-            x = x[:, -1:, :] 
-
+            x = x[:, -1:, :]
         return x @ self.embed_tokens.weight.T
