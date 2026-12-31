@@ -75,4 +75,11 @@ def apply_rotary(x: torch.Tensor, angles: torch.Tensor) -> torch.Tensor:
     Returns:
         The rotated values, in the same shape as x.
     """
-    raise NotImplementedError("Stage 2, piece 3b: Bakri writes this")
+    half = x.shape[-1] // 2
+    a = x[..., :half]
+    b = x[..., half:]
+    cos, sin = angles.cos(), angles.sin()
+
+    new_a = a * cos - b * sin
+    new_b = a * sin + b * cos
+    return torch.cat([new_a, new_b], dim=-1)
