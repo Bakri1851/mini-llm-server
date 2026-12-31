@@ -8,6 +8,8 @@ from itertools import count
 import torch
 from torch import nn
 
+from mini_llm_server.cache import LayerCache
+
 
 class RMSNorm(nn.Module):
     """Rescale each token's vector to a steady size, then apply learned weights."""
@@ -124,7 +126,11 @@ class Attention(nn.Module):
         self.k_norm = RMSNorm(head_dim)
 
     def forward(
-        self, x: torch.Tensor, angles: torch.Tensor, mask: torch.Tensor
+        self,
+        x: torch.Tensor,
+        angles: torch.Tensor,
+        mask: torch.Tensor,
+        cache: LayerCache | None = None,
     ) -> torch.Tensor:
         """Take and return a tensor of shape [batch, tokens, size]."""
         # 1. Make q, k and v, split into heads
@@ -145,6 +151,11 @@ class Attention(nn.Module):
         # 4. Add positions to q and k, but not v
         q = apply_rotary(q, angles)
         k = apply_rotary(k, angles)
+
+        # Stage 3, change 1: with a cache, save k and v and get all of them back
+        if cache is not None:
+            k, v = cache.update(k, v)
+
 
         # 5. Copy each k and v head so there's one per query head
         repeat = self.heads // self.kv_heads
@@ -170,10 +181,14 @@ class Block(nn.Module):
         self.mlp = MLP(size, hidden_size)
 
     def forward(
-        self, x: torch.Tensor, angles: torch.Tensor, mask: torch.Tensor
+        self,
+        x: torch.Tensor,
+        angles: torch.Tensor,
+        mask: torch.Tensor,
+        cache: LayerCache | None = None,
     ) -> torch.Tensor:
         """Take and return a tensor of shape [batch, tokens, size]."""
-        x = x + self.self_attn(self.input_layernorm(x), angles, mask)
+        x = x + self.self_attn(self.input_layernorm(x), angles, mask, cache)
         x = x + self.mlp(self.post_attention_layernorm(x))
         return x
 
@@ -201,15 +216,41 @@ class Qwen3(nn.Module):
         )
         self.norm = RMSNorm(size)
 
-    def forward(self, tokens: torch.Tensor) -> torch.Tensor:
-        """Take token IDs [batch, tokens] and return logits [batch, tokens, vocab]."""
+    def new_caches(self, batch: int, max_tokens: int) -> list[LayerCache]:
+        """Make an empty cache for every layer, on the same device as the model."""
+        weight = self.embed_tokens.weight
+        kv_heads = self.layers[0].self_attn.kv_heads
+        return [
+            LayerCache(
+                batch, kv_heads, max_tokens, self.head_dim, weight.device, weight.dtype
+            )
+            for _ in self.layers
+        ]
+
+    def forward(
+        self, tokens: torch.Tensor, caches: list[LayerCache], last_only: bool = False | None = None
+    ) -> torch.Tensor:
+        """Take token IDs [batch, tokens] and return logits [batch, tokens, vocab].
+
+        With caches, pass only the new tokens. The earlier ones are remembered.
+        """
         count = tokens.shape[1]
-        positions = torch.arange(count, device=tokens.device)
+        # How many tokens came before these ones.
+        start = 0 if caches is None else caches[0].length
+        # Stage 3, change 2: positions should carry on from start
+        positions = torch.arange(start, start + count, device=tokens.device)
         angles = rotary_angles(positions, self.head_dim, self.theta)
-        mask = torch.ones(count, count, dtype=torch.bool, device=tokens.device).tril()
+        # Stage 3, change 3: the mask needs a column for every earlier token too
+        mask = torch.ones(count, count + start, dtype=torch.bool, device=tokens.device).tril(diagonal = start)
 
         x = self.embed_tokens(tokens)
-        for layer in self.layers:
-            x = layer(x, angles, mask)
+        for i, layer in enumerate(self.layers):
+            x = layer(x, angles, mask, None if caches is None else caches[i])
         x = self.norm(x)
+
+
+
+        if last_only:
+            x = x[:, -1:, :] 
+
         return x @ self.embed_tokens.weight.T

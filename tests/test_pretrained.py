@@ -1,4 +1,7 @@
-"""Stage 2 check: my model gives the same scores as Transformers, on real weights.
+"""Stage 2 and 3 checks on the real weights.
+
+Stage 2: my model gives the same scores as Transformers.
+Stage 3: the cache does not change which tokens it generates.
 
 Needs the GPU and the downloaded model.
 """
@@ -10,6 +13,7 @@ import pytest
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from mini_llm_server.generate import cached_generate
 from mini_llm_server.load import MODEL_ID, REVISION, load_qwen3
 
 # Fixed before the first run. The scores themselves reach about 17.
@@ -61,3 +65,26 @@ def test_logits_match_transformers(tokenizer, mine):
 
     print(f"\nlargest difference in any score: {worst:.2e}")
     assert worst <= MAX_DIFFERENCE
+
+
+@torch.no_grad()
+def test_cache_gives_the_same_tokens(tokenizer, mine):
+    end_tokens = (151645, 151643)
+    for prompt in PROMPTS:
+        text = tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        prompt_ids = tokenizer(text, return_tensors="pt").input_ids.to("cuda")
+
+        expected = prompt_ids
+        for _ in range(64):
+            next_token = mine(expected)[:, -1:].argmax(-1)
+            expected = torch.cat([expected, next_token], dim=1)
+            if next_token.item() in end_tokens:
+                break
+
+        actual = cached_generate(mine, prompt_ids, 64, end_tokens)
+        assert actual.tolist() == expected.tolist(), prompt

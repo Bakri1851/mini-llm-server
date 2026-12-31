@@ -1,8 +1,10 @@
-"""Stage 1: greedy generation, one prompt at a time, with no cache."""
+"""Greedy generation, one prompt at a time: without a cache, then with one."""
 
 from collections.abc import Collection
 
 import torch
+
+from mini_llm_server.model import Qwen3
 
 @torch.no_grad() #  
 def greedy_generate(
@@ -33,4 +35,29 @@ def greedy_generate(
         if next_token.item() in eos_token_ids: # 4. stop if we generated an EOS token
             break
 
+    return tokens
+
+
+@torch.no_grad()
+def cached_generate(
+    model: Qwen3,
+    input_ids: torch.Tensor,
+    max_new_tokens: int,
+    eos_token_ids: Collection[int],
+) -> torch.Tensor:
+    """Do the same as greedy_generate, but only process each token once.
+
+    This uses my own model. It returns the logits directly, with no .logits.
+    """
+    caches = model.new_caches(1, input_ids.shape[1] + max_new_tokens)
+    tokens = input_ids
+    new = input_ids
+
+    for _ in range(max_new_tokens):
+        logits = model(new, caches=caches) 
+        next_token = logits[0, -1].argmax().reshape(1, 1) 
+        tokens = torch.cat([tokens, next_token], dim= 1) 
+        if next_token.item() in eos_token_ids: 
+            break
+        new = next_token
     return tokens
