@@ -1,0 +1,59 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU",
+  "torch": "2.14.1+cu130",
+  "dtype": "float32",
+  "prompt_tokens": 26,
+  "rows": [
+    {
+      "reply_tokens": 32,
+      "no_cache_seconds": [
+        2.671425399996224,
+        3.1838773999916157,
+        3.1493555000051856
+      ],
+      "cache_seconds": [
+        2.6621221999957925,
+        3.0028363000019453,
+        3.1071128000039607
+      ],
+      "speedup_of_medians": 1.0487936022363742,
+      "no_cache_tokens_processed": 1328,
+      "cache_tokens_processed": 57,
+      "same_tokens": true
+    },
+    {
+      "reply_tokens": 128,
+      "no_cache_seconds": [
+        12.376159699997515,
+        12.545094300003257,
+        11.801405999998678
+      ],
+      "cache_seconds": [
+        11.808858600008534,
+        11.484318999995594,
+        11.788629499991657
+      ],
+      "speedup_of_medians": 1.0498387195904557,
+      "no_cache_tokens_processed": 11456,
+      "cache_tokens_processed": 153,
+      "same_tokens": true
+    },
+    {
+      "reply_tokens": 512,
+      "no_cache_seconds": [
+        45.82538920000661,
+        48.786648799999966,
+        40.001342000003206
+      ],
+      "cache_seconds": [
+        47.28994750000129,
+        35.87658180001017,
+        39.38688190000539
+      ],
+      "speedup_of_medians": 1.1634683170997686,
+      "no_cache_tokens_processed": 144128,
+      "cache_tokens_processed": 537,
+      "same_tokens": true
+    }
+  ]
+}
