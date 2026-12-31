@@ -8,13 +8,22 @@ import torch
 from transformers import Qwen3Config
 from transformers.models.qwen3.modeling_qwen3 import (
     Qwen3Attention,
+    Qwen3DecoderLayer,
     Qwen3MLP,
     Qwen3RMSNorm,
     Qwen3RotaryEmbedding,
     apply_rotary_pos_emb,
 )
 
-from mini_llm_server.model import MLP, Attention, RMSNorm, apply_rotary, attend, rotary_angles
+from mini_llm_server.model import (
+    MLP,
+    Attention,
+    Block,
+    RMSNorm,
+    apply_rotary,
+    attend,
+    rotary_angles,
+)
 
 
 # The smallest size is there because eps only matters when the numbers are tiny.
@@ -145,6 +154,41 @@ def test_attention_layer_matches_transformers():
     with torch.no_grad():
         actual = mine(x, angles, mask)
         expected, _ = reference(x, (doubled.cos(), doubled.sin()), added_mask)
+
+    assert actual.shape == x.shape
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+
+
+def test_block_matches_transformers():
+    torch.manual_seed(0)
+    config = Qwen3Config(
+        hidden_size=32,
+        intermediate_size=48,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=16,
+        num_hidden_layers=1,
+        attn_implementation="eager",
+    )
+    mine, reference = Block(32, 48, 4, 2, 16), Qwen3DecoderLayer(config, layer_idx=0)
+    with torch.no_grad():
+        for name, weight in reference.named_parameters():
+            if "norm" in name:  # all ones by default, which would hide a mix-up
+                weight.uniform_(0.5, 1.5)
+    mine.load_state_dict(reference.state_dict(), strict=True)
+
+    x = torch.randn(2, 5, 32)
+    angles = torch.rand(5, 8) * 6
+    doubled = torch.cat([angles, angles], dim=-1)[None]
+    mask = torch.ones(5, 5, dtype=torch.bool).tril()
+    added_mask = torch.zeros(5, 5).masked_fill(~mask, float("-inf"))
+    with torch.no_grad():
+        actual = mine(x, angles, mask)
+        expected = reference(
+            x,
+            attention_mask=added_mask,
+            position_embeddings=(doubled.cos(), doubled.sin()),
+        )
 
     assert actual.shape == x.shape
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)

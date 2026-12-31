@@ -153,3 +153,24 @@ class Attention(nn.Module):
         out = attend(q, k, v, mask)
         out = out.transpose(1, 2).reshape(batch, tokens, -1)
         return self.o_proj(out)
+
+
+class Block(nn.Module):
+    """One layer of the model: attention, then the MLP, each added to its input."""
+
+    def __init__(
+        self, size: int, hidden_size: int, heads: int, kv_heads: int, head_dim: int
+    ):
+        super().__init__()
+        self.input_layernorm = RMSNorm(size)
+        self.self_attn = Attention(size, heads, kv_heads, head_dim)
+        self.post_attention_layernorm = RMSNorm(size)
+        self.mlp = MLP(size, hidden_size)
+
+    def forward(
+        self, x: torch.Tensor, angles: torch.Tensor, mask: torch.Tensor
+    ) -> torch.Tensor:
+        """Take and return a tensor of shape [batch, tokens, size]."""
+        x = x + self.self_attn(self.input_layernorm(x), angles, mask)
+        x = x + self.mlp(self.post_attention_layernorm(x))
+        return x
