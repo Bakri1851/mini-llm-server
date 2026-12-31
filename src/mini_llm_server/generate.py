@@ -1,9 +1,10 @@
-"""Greedy generation, one prompt at a time: without a cache, then with one."""
+"""Greedy generation: without a cache, with one, then for several prompts at once."""
 
 from collections.abc import Collection
 
 import torch
 
+from mini_llm_server.batching import pad_left
 from mini_llm_server.model import Qwen3
 
 @torch.no_grad() #  
@@ -61,3 +62,47 @@ def cached_generate(
             break
         new = next_token
     return tokens
+
+
+@torch.no_grad()
+def batched_generate(
+    model: Qwen3,
+    prompts: list[torch.Tensor],
+    max_new_tokens: list[int],
+    eos_token_ids: Collection[int],
+    pad_id: int,
+) -> list[list[int]]:
+    """Static batching: start all the prompts together, and end when all are done.
+
+    Args:
+        prompts: token IDs for each request, each of shape [length].
+        max_new_tokens: the limit for each request.
+        eos_token_ids: a request stops after producing any of these, and keeps it.
+        pad_id: the token ID used as filler.
+
+    Returns:
+        Only the new tokens, as one list for each request.
+    """
+    tokens, real = pad_left(prompts, pad_id)
+    caches = model.new_caches(len(prompts), tokens.shape[1] + max(max_new_tokens))
+    replies = [[] for _ in prompts]
+    finished = [False] * len(prompts)
+    new = tokens
+
+    while not all(finished):
+        logits = model(new, caches=caches, last_only=True, real=real)
+        next_tokens = logits[:, -1].argmax(dim=-1)
+
+        for row, token in enumerate(next_tokens.tolist()):
+            if finished[row]:
+                continue
+
+            replies[row].append(token)
+            if token in eos_token_ids or len(replies[row]) >= max_new_tokens[row]:
+                finished[row] = True
+
+        new = next_tokens[:, None]
+        real = torch.cat([real, torch.ones_like(new, dtype=torch.bool)], dim=1)
+
+    return replies
+

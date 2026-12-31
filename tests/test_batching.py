@@ -3,6 +3,7 @@
 import torch
 
 from mini_llm_server.batching import pad_left, row_mask, row_positions
+from mini_llm_server.generate import batched_generate, cached_generate
 from mini_llm_server.model import Qwen3
 
 
@@ -70,3 +71,50 @@ def test_padded_batch_gives_the_same_scores_as_running_alone():
         for row, prompt in enumerate(prompts):
             alone = model(torch.cat([prompt, new[row]])[None])[0, -5:]
             torch.testing.assert_close(batched[row], alone, rtol=1e-4, atol=1e-5)
+
+
+def make_requests():
+    torch.manual_seed(0)
+    model = Qwen3(50, 32, 48, 3, 4, 2, 16)
+    with torch.no_grad():
+        # Make attention count for more. Otherwise a random model mostly repeats
+        # its last token, and mistakes in what it can see would go unnoticed.
+        for layer in model.layers:
+            layer.self_attn.o_proj.weight *= 20
+    prompts = [torch.randint(0, 50, (n,)) for n in (6, 3, 1)]
+    return model, prompts
+
+
+def alone(model, prompt, limit, eos_token_ids):
+    tokens = cached_generate(model, prompt[None], limit, eos_token_ids)
+    return tokens[0, len(prompt) :].tolist()
+
+
+def test_batched_generate_gives_the_same_tokens_as_running_alone():
+    model, prompts = make_requests()
+    limits = [4, 12, 7]  # each request has its own limit
+    replies = batched_generate(model, prompts, limits, (), pad_id=0)
+    assert [len(reply) for reply in replies] == limits
+    for prompt, limit, reply in zip(prompts, limits, replies):
+        assert reply == alone(model, prompt, limit, ())
+
+
+def test_batched_generate_stops_each_request_at_its_own_end_token():
+    model, prompts = make_requests()
+    # Use the third token of the first reply as the end token.
+    end = (alone(model, prompts[0], 12, ())[2],)
+    replies = batched_generate(model, prompts, [12, 12, 12], end, pad_id=0)
+    assert replies == [alone(model, prompt, 12, end) for prompt in prompts]
+    assert replies[0][-1] == end[0]
+    assert len({len(reply) for reply in replies}) > 1  # they stop at different times
+
+
+def test_static_batch_runs_until_the_longest_reply_is_done():
+    model, prompts = make_requests()
+    sizes = []
+    model.embed_tokens.register_forward_hook(
+        lambda module, args, output: sizes.append(tuple(args[0].shape))
+    )
+    batched_generate(model, prompts, [2, 5, 1], (), pad_id=0)
+    # The padded prompts, then one token for every row, even the finished ones.
+    assert sizes == [(3, 6)] + [(3, 1)] * 4
