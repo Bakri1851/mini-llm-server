@@ -228,8 +228,10 @@ class Qwen3(nn.Module):
         ]
 
     def forward(
-        self, tokens: torch.Tensor, caches: list[LayerCache], last_only: bool = False | None = None
-    ) -> torch.Tensor:
+        self,
+        tokens: torch.Tensor,
+        caches: list[LayerCache] | None = None,
+        last_only: bool = False    ) -> torch.Tensor:
         """Take token IDs [batch, tokens] and return logits [batch, tokens, vocab].
 
         With caches, pass only the new tokens. The earlier ones are remembered.

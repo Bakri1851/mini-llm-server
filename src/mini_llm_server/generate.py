@@ -54,7 +54,7 @@ def cached_generate(
     new = input_ids
 
     for _ in range(max_new_tokens):
-        logits = model(new, caches=caches) 
+        logits = model(new, caches=caches, last_only=True) 
         next_token = logits[0, -1].argmax().reshape(1, 1) 
         tokens = torch.cat([tokens, next_token], dim= 1) 
         if next_token.item() in eos_token_ids: 
