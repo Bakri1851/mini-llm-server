@@ -7,13 +7,14 @@ import pytest
 import torch
 from transformers import Qwen3Config
 from transformers.models.qwen3.modeling_qwen3 import (
+    Qwen3Attention,
     Qwen3MLP,
     Qwen3RMSNorm,
     Qwen3RotaryEmbedding,
     apply_rotary_pos_emb,
 )
 
-from mini_llm_server.model import MLP, RMSNorm, apply_rotary, rotary_angles
+from mini_llm_server.model import MLP, Attention, RMSNorm, apply_rotary, attend, rotary_angles
 
 
 # The smallest size is there because eps only matters when the numbers are tiny.
@@ -83,6 +84,67 @@ def test_apply_rotary_matches_transformers():
     expected, _ = apply_rotary_pos_emb(x, x, doubled.cos(), doubled.sin())
 
     actual = apply_rotary(x, angles)
+
+    assert actual.shape == x.shape
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+
+
+# q_tokens is 1 in the second case because the stage 3 cache will need that.
+@pytest.mark.parametrize("q_tokens", [5, 1])
+def test_attend_matches_pytorch(q_tokens):
+    torch.manual_seed(0)
+    q = torch.randn(2, 3, q_tokens, 8)
+    k, v = torch.randn(2, 3, 5, 8), torch.randn(2, 3, 5, 8)
+    mask = torch.ones(5, 5, dtype=torch.bool).tril()[-q_tokens:]
+    expected = torch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+
+    actual = attend(q, k, v, mask)
+
+    assert actual.shape == q.shape
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+
+
+def test_attend_never_looks_ahead():
+    torch.manual_seed(0)
+    q, k, v = torch.randn(3, 1, 2, 5, 8)
+    mask = torch.ones(5, 5, dtype=torch.bool).tril()
+    before = attend(q, k, v, mask)
+
+    k, v = k.clone(), v.clone()
+    k[:, :, -1], v[:, :, -1] = 100.0, 100.0  # change only the last token
+    after = attend(q, k, v, mask)
+
+    assert torch.equal(before[:, :, :-1], after[:, :, :-1])
+    assert not torch.equal(before[:, :, -1], after[:, :, -1])
+
+
+def test_attention_layer_matches_transformers():
+    torch.manual_seed(0)
+    # head_dim is not size / heads, which is also true of the real model.
+    config = Qwen3Config(
+        hidden_size=32,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=16,
+        num_hidden_layers=1,
+        attn_implementation="eager",
+    )
+    mine, reference = Attention(32, 4, 2, 16), Qwen3Attention(config, layer_idx=0)
+    with torch.no_grad():
+        # The norms start as all ones, which would hide a missing or swapped norm.
+        reference.q_norm.weight.uniform_(0.5, 1.5)
+        reference.k_norm.weight.uniform_(0.5, 1.5)
+    mine.load_state_dict(reference.state_dict(), strict=True)
+
+    x = torch.randn(2, 5, 32)
+    angles = torch.rand(5, 8) * 6
+    doubled = torch.cat([angles, angles], dim=-1)[None]
+    mask = torch.ones(5, 5, dtype=torch.bool).tril()
+    # Transformers adds its mask to the scores: 0 to allow, -inf to hide.
+    added_mask = torch.zeros(5, 5).masked_fill(~mask, float("-inf"))
+    with torch.no_grad():
+        actual = mine(x, angles, mask)
+        expected, _ = reference(x, (doubled.cos(), doubled.sin()), added_mask)
 
     assert actual.shape == x.shape
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)

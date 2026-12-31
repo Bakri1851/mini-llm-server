@@ -83,3 +83,73 @@ def apply_rotary(x: torch.Tensor, angles: torch.Tensor) -> torch.Tensor:
     new_a = a * cos - b * sin
     new_b = a * sin + b * cos
     return torch.cat([new_a, new_b], dim=-1)
+
+
+def attend(
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask: torch.Tensor
+) -> torch.Tensor:
+    """Let each token gather information from the tokens it may look at.
+
+    Args:
+        q: what each token is looking for, [batch, heads, q_tokens, head_dim].
+        k: what each token offers, [batch, heads, k_tokens, head_dim].
+        v: the information each token passes on, same shape as k.
+        mask: True where a token may look, shape [q_tokens, k_tokens].
+
+    Returns:
+        A weighted mix of v for each token, same shape as q.
+    """
+    head_dim = q.shape[-1]
+    scores = torch.einsum("bhqd,bhkd->bhqk", q, k) / head_dim**0.5
+    scores = scores.masked_fill(~mask, float("-inf"))
+    weights = torch.nn.functional.softmax(scores, dim=-1)
+    return torch.einsum("bhqk,bhkd->bhqd", weights, v)
+
+
+class Attention(nn.Module):
+    """Make q, k and v for every head, let tokens look at each other, then merge."""
+
+    def __init__(self, size: int, heads: int, kv_heads: int, head_dim: int):
+        super().__init__()
+        self.heads = heads
+        self.kv_heads = kv_heads  # fewer than heads, to save memory
+        self.head_dim = head_dim
+        self.q_proj = nn.Linear(size, heads * head_dim, bias=False)
+        self.k_proj = nn.Linear(size, kv_heads * head_dim, bias=False)
+        self.v_proj = nn.Linear(size, kv_heads * head_dim, bias=False)
+        self.o_proj = nn.Linear(heads * head_dim, size, bias=False)
+        self.q_norm = RMSNorm(head_dim)
+        self.k_norm = RMSNorm(head_dim)
+
+    def forward(
+        self, x: torch.Tensor, angles: torch.Tensor, mask: torch.Tensor
+    ) -> torch.Tensor:
+        """Take and return a tensor of shape [batch, tokens, size]."""
+        # 1. Make q, k and v, split into heads
+        batch, tokens, _ = x.shape
+        q = self.q_proj(x).view(batch, tokens, self.heads, self.head_dim)
+        k = self.k_proj(x).view(batch, tokens, self.kv_heads, self.head_dim)
+        v = self.v_proj(x).view(batch, tokens, self.kv_heads, self.head_dim)
+
+
+        # 2. Normalise q and k, but not v
+        q = self.q_norm(q)
+        k = self.k_norm(k)
+
+        # 3. Move heads before tokens, the order attend expects
+        q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
+
+
+        # 4. Add positions to q and k, but not v
+        q = apply_rotary(q, angles)
+        k = apply_rotary(k, angles)
+
+        # 5. Copy each k and v head so there's one per query head
+        repeat = self.heads // self.kv_heads
+        k = k.repeat_interleave(repeat, dim=1)
+        v = v.repeat_interleave(repeat, dim=1)
+
+        # 6. Attend, then join the heads back together
+        out = attend(q, k, v, mask)
+        out = out.transpose(1, 2).reshape(batch, tokens, -1)
+        return self.o_proj(out)
