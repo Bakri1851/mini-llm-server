@@ -40,3 +40,39 @@ class MLP(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Take and return a tensor of shape [batch, tokens, size]."""
         return self.down_proj(torch.nn.functional.silu(self.gate_proj(x)) * self.up_proj(x))
+
+
+def rotary_angles(
+    positions: torch.Tensor, head_dim: int, theta: float = 1_000_000.0
+) -> torch.Tensor:
+    """How far to rotate each pair of numbers, for a token at each position.
+
+    Pair i turns by position * theta ** (-2 * i / head_dim), so the first pair
+    turns fastest and the last turns slowest.
+
+    Args:
+        positions: where each token is, such as [0, 1, 2]. Shape [tokens].
+
+    Returns:
+        Angles in radians, shape [tokens, head_dim / 2].
+    """
+    two_i = torch.arange(0, head_dim, 2, device=positions.device)
+    speeds = theta ** (- two_i / head_dim)
+    angles = positions.unsqueeze(-1) * speeds.unsqueeze(0)
+    return angles
+
+
+def apply_rotary(x: torch.Tensor, angles: torch.Tensor) -> torch.Tensor:
+    """Rotate each pair of numbers in x by its angle.
+
+    Pair i is x[..., i] and x[..., i + head_dim / 2]. In other words, the first
+    half of each vector is paired with the second half.
+
+    Args:
+        x: shape [batch, heads, tokens, head_dim].
+        angles: from rotary_angles, shape [tokens, head_dim / 2].
+
+    Returns:
+        The rotated values, in the same shape as x.
+    """
+    raise NotImplementedError("Stage 2, piece 3b: Bakri writes this")
