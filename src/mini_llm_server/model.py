@@ -25,3 +25,18 @@ class RMSNorm(nn.Module):
         x_normed = x / rms
         # Rescale each token's vector by the learned weights.
         return x_normed * self.weight
+
+
+class MLP(nn.Module):
+    """Process each token's vector on its own: widen it, gate it, shrink it back."""
+
+    def __init__(self, size: int, hidden_size: int):
+        super().__init__()
+        # These names match the pretrained file too.
+        self.gate_proj = nn.Linear(size, hidden_size, bias=False)
+        self.up_proj = nn.Linear(size, hidden_size, bias=False)
+        self.down_proj = nn.Linear(hidden_size, size, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Take and return a tensor of shape [batch, tokens, size]."""
+        return self.down_proj(torch.nn.functional.silu(self.gate_proj(x)) * self.up_proj(x))
