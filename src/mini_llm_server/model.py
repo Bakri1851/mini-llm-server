@@ -3,6 +3,8 @@
 It loads the pretrained weights published by the Qwen team. Nothing is trained.
 """
 
+from itertools import count
+
 import torch
 from torch import nn
 
@@ -174,3 +176,40 @@ class Block(nn.Module):
         x = x + self.self_attn(self.input_layernorm(x), angles, mask)
         x = x + self.mlp(self.post_attention_layernorm(x))
         return x
+
+
+class Qwen3(nn.Module):
+    """The whole model: token IDs in, a score for every possible next token out."""
+
+    def __init__(
+        self,
+        vocab_size: int,
+        size: int,
+        hidden_size: int,
+        layers: int,
+        heads: int,
+        kv_heads: int,
+        head_dim: int,
+        theta: float = 1_000_000.0,
+    ):
+        super().__init__()
+        self.head_dim = head_dim
+        self.theta = theta
+        self.embed_tokens = nn.Embedding(vocab_size, size)
+        self.layers = nn.ModuleList(
+            Block(size, hidden_size, heads, kv_heads, head_dim) for _ in range(layers)
+        )
+        self.norm = RMSNorm(size)
+
+    def forward(self, tokens: torch.Tensor) -> torch.Tensor:
+        """Take token IDs [batch, tokens] and return logits [batch, tokens, vocab]."""
+        count = tokens.shape[1]
+        positions = torch.arange(count, device=tokens.device)
+        angles = rotary_angles(positions, self.head_dim, self.theta)
+        mask = torch.ones(count, count, dtype=torch.bool, device=tokens.device).tril()
+
+        x = self.embed_tokens(tokens)
+        for layer in self.layers:
+            x = layer(x, angles, mask)
+        x = self.norm(x)
+        return x @ self.embed_tokens.weight.T

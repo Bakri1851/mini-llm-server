@@ -5,7 +5,7 @@ These use small random inputs on the CPU, so they need no download and no GPU.
 
 import pytest
 import torch
-from transformers import Qwen3Config
+from transformers import Qwen3Config, Qwen3ForCausalLM
 from transformers.models.qwen3.modeling_qwen3 import (
     Qwen3Attention,
     Qwen3DecoderLayer,
@@ -19,6 +19,7 @@ from mini_llm_server.model import (
     MLP,
     Attention,
     Block,
+    Qwen3,
     RMSNorm,
     apply_rotary,
     attend,
@@ -192,3 +193,31 @@ def test_block_matches_transformers():
 
     assert actual.shape == x.shape
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+
+
+def test_full_model_matches_transformers():
+    torch.manual_seed(0)
+    config = Qwen3Config(
+        vocab_size=50,
+        hidden_size=32,
+        intermediate_size=48,
+        num_hidden_layers=3,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=16,
+        rope_parameters={"rope_type": "default", "rope_theta": 1_000_000.0},
+        tie_word_embeddings=True,
+    )
+    mine, reference = Qwen3(50, 32, 48, 3, 4, 2, 16), Qwen3ForCausalLM(config).eval()
+    with torch.no_grad():
+        for name, weight in reference.named_parameters():
+            if "norm" in name:
+                weight.uniform_(0.5, 1.5)
+    mine.load_state_dict(reference.model.state_dict(), strict=True)
+
+    tokens = torch.randint(0, 50, (2, 7))
+    with torch.no_grad():
+        actual, expected = mine(tokens), reference(tokens).logits
+
+    assert actual.shape == (2, 7, 50)
+    torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
